@@ -1,0 +1,5 @@
+package com.movie;
+
+public @interface EurekaDiscoveryClient {
+
+}

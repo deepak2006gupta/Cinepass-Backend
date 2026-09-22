@@ -1,0 +1,27 @@
+package com.movie.show;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface ShowRepository extends JpaRepository<Show, Long> {
+
+    List<Show> findByMovieId(Long movieId);
+
+    @Query("""
+        SELECT s
+        FROM Show s
+        WHERE s.screenId = :screenId
+          AND s.status = 'ACTIVE'
+          AND s.showTime < :newShowEnd
+          AND s.showTime > :newShowStart
+    """)
+    List<Show> findOverlappingShows(
+            @Param("screenId") Long screenId,
+            @Param("newShowStart") LocalDateTime newShowStart,
+            @Param("newShowEnd") LocalDateTime newShowEnd
+    );
+}
