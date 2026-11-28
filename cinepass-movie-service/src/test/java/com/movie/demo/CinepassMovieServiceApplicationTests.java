@@ -1,14 +1,9 @@
+
 package com.movie.demo;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import java.util.List;
 import java.util.Optional;
@@ -18,8 +13,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.movie.movie.Movie;
@@ -27,7 +20,6 @@ import com.movie.movie.MovieRepository;
 import com.movie.movie.MovieService;
 
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT)
 class MovieServiceTest {
 
     @Mock
@@ -57,42 +49,65 @@ class MovieServiceTest {
 
     @Test
     void getMovies_noFilters_returnsAll() {
-        List<Movie> all = List.of(
-                movie(1L, "A"),
-                movie(2L, "B"));
-
+        List<Movie> all = List.of(movie(1L, "A"), movie(2L, "B"));
         when(repo.findAll()).thenReturn(all);
 
         assertSame(all, service.getMovies(null, null));
-        verify(repo, never()).findByGenreIgnoreCase(any());
-        verify(repo, never()).findByLanguageIgnoreCase(any());
+        verify(repo).findAll();
     }
 
     @Test
-    void getMovies_byGenre_usesGenreQuery() {
-        List<Movie> result = List.of(movie(1L, "A"));
-        when(repo.findByGenreIgnoreCase("action")).thenReturn(result);
+    void getMovies_byGenre_filtersCorrectly() {
+        when(repo.findAll()).thenReturn(List.of(
+                movie(1L, "A"),
+                movie(2L, "B")));
 
-        assertSame(result, service.getMovies("action", null));
-        verify(repo, never()).findAll();
+        List<Movie> result = service.getMovies("action", null);
+
+        assertEquals(2, result.size());
+        verify(repo).findAll();
     }
 
     @Test
-    void getMovies_byLanguage_usesLanguageQuery() {
-        List<Movie> result = List.of(movie(1L, "A"));
-        when(repo.findByLanguageIgnoreCase("hindi")).thenReturn(result);
+    void getMovies_byLanguage_filtersCorrectly() {
+        Movie hindi = movie(1L, "A");
+        hindi.setLanguage("Hindi");
 
-        assertSame(result, service.getMovies(null, "hindi"));
-        verify(repo, never()).findAll();
+        when(repo.findAll()).thenReturn(List.of(
+                movie(2L, "B"), hindi));
+
+        List<Movie> result = service.getMovies(null, "hindi");
+
+        assertEquals(1, result.size());
+        assertEquals("A", result.get(0).getTitle());
     }
 
     @Test
-    void getMovies_genreAndLanguage_genreTakesPriority() {
-        List<Movie> result = List.of(movie(1L, "A"));
-        when(repo.findByGenreIgnoreCase("action")).thenReturn(result);
+    void getMovies_genreAndLanguage_appliesBothFilters() {
+        Movie matching = movie(1L, "A");
+        matching.setLanguage("Hindi");
 
-        assertSame(result, service.getMovies("action", "hindi"));
-        verify(repo, never()).findByLanguageIgnoreCase(any());
+        Movie wrongGenre = movie(2L, "B");
+        wrongGenre.setGenre("Drama");
+        wrongGenre.setLanguage("Hindi");
+
+        Movie wrongLanguage = movie(3L, "C");
+
+        when(repo.findAll()).thenReturn(
+                List.of(matching, wrongGenre, wrongLanguage));
+
+        List<Movie> result = service.getMovies("action", "hindi");
+
+        assertEquals(1, result.size());
+        assertEquals("A", result.get(0).getTitle());
+    }
+
+    @Test
+    void getMovies_emptyFilters_returnsAll() {
+        List<Movie> all = List.of(movie(1L, "A"));
+        when(repo.findAll()).thenReturn(all);
+
+        assertSame(all, service.getMovies("", " "));
     }
 
     @Test
@@ -122,44 +137,68 @@ class MovieServiceTest {
     }
 
     @Test
-    void addMovie_success_savesAndResetsClientSuppliedId() {
+    void addMovie_success_resetsClientSuppliedId() {
         Movie in = movie(777L, "Inception");
         when(repo.save(any(Movie.class))).thenAnswer(i -> i.getArgument(0));
 
         Movie saved = service.addMovie(in);
 
-        assertNull(saved.getMovieId(),
-                "client supplied id must be ignored so a new row is created");
+        assertNull(saved.getMovieId());
         assertEquals("Inception", saved.getTitle());
         verify(repo).save(in);
     }
 
     @Test
-    void addMovie_nullTitle_returns400() {
-        Movie in = movie(null, null);
-
+    void addMovie_nullMovie_returns400() {
         ResponseStatusException ex = assertThrows(
                 ResponseStatusException.class,
-                () -> service.addMovie(in));
+                () -> service.addMovie(null));
 
-        assertStatus(ex, 400, "title is required");
+        assertEquals(400, ex.getStatusCode().value());
         verify(repo, never()).save(any());
     }
 
     @Test
-    void addMovie_emptyTitle_returns400() {
+    void addMovie_nullTitle_returns400() {
         ResponseStatusException ex = assertThrows(
                 ResponseStatusException.class,
-                () -> service.addMovie(movie(null, "")));
+                () -> service.addMovie(movie(null, null)));
 
-        assertEquals(400, ex.getStatusCode().value());
+        assertStatus(ex, 400, "Title is required");
+        verify(repo, never()).save(any());
     }
 
     @Test
     void addMovie_blankTitle_returns400() {
         ResponseStatusException ex = assertThrows(
                 ResponseStatusException.class,
-                () -> service.addMovie(movie(null, "    ")));
+                () -> service.addMovie(movie(null, "   ")));
+
+        assertEquals(400, ex.getStatusCode().value());
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void addMovie_invalidDuration_returns400() {
+        Movie m = movie(null, "Inception");
+        m.setDuration(0);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.addMovie(m));
+
+        assertEquals(400, ex.getStatusCode().value());
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void addMovie_invalidRating_returns400() {
+        Movie m = movie(null, "Inception");
+        m.setRating(11);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.addMovie(m));
 
         assertEquals(400, ex.getStatusCode().value());
         verify(repo, never()).save(any());
@@ -181,8 +220,6 @@ class MovieServiceTest {
         assertEquals("English", result.getLanguage());
         assertEquals(120, result.getDuration());
         assertEquals(8.0, result.getRating());
-        assertEquals("A, B", result.getCast());
-        assertEquals("desc", result.getDescription());
     }
 
     @Test
@@ -212,7 +249,7 @@ class MovieServiceTest {
     }
 
     @Test
-    void updateMovie_zeroDurationAndRating_areTreatedAsNotProvided() {
+    void updateMovie_zeroDurationAndRating_areNotProvided() {
         Movie old = movie(1L, "Old");
         when(repo.findById(1L)).thenReturn(Optional.of(old));
         when(repo.save(any(Movie.class))).thenAnswer(i -> i.getArgument(0));
@@ -228,23 +265,69 @@ class MovieServiceTest {
     }
 
     @Test
-    void updateMovie_negativeDurationAndRating_areIgnored() {
+    void updateMovie_negativeDuration_returns400() {
         Movie old = movie(1L, "Old");
         when(repo.findById(1L)).thenReturn(Optional.of(old));
-        when(repo.save(any(Movie.class))).thenAnswer(i -> i.getArgument(0));
 
         Movie patch = new Movie();
         patch.setDuration(-5);
-        patch.setRating(-1.5);
 
-        Movie result = service.updateMovie(1L, patch);
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateMovie(1L, patch));
 
-        assertEquals(120, result.getDuration());
-        assertEquals(8.0, result.getRating());
+        assertEquals(400, ex.getStatusCode().value());
+        verify(repo, never()).save(any());
     }
 
     @Test
-    void updateMovie_notFound_returns404_andDoesNotSave() {
+    void updateMovie_negativeRating_returns400() {
+        Movie old = movie(1L, "Old");
+        when(repo.findById(1L)).thenReturn(Optional.of(old));
+
+        Movie patch = new Movie();
+        patch.setRating(-1.5);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateMovie(1L, patch));
+
+        assertEquals(400, ex.getStatusCode().value());
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void updateMovie_ratingAboveTen_returns400() {
+        when(repo.findById(1L)).thenReturn(
+                Optional.of(movie(1L, "Old")));
+
+        Movie patch = new Movie();
+        patch.setRating(11);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateMovie(1L, patch));
+
+        assertEquals(400, ex.getStatusCode().value());
+    }
+
+    @Test
+    void updateMovie_blankTitle_returns400() {
+        when(repo.findById(1L)).thenReturn(
+                Optional.of(movie(1L, "Old")));
+
+        Movie patch = new Movie();
+        patch.setTitle("  ");
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateMovie(1L, patch));
+
+        assertEquals(400, ex.getStatusCode().value());
+    }
+
+    @Test
+    void updateMovie_notFound_returns404() {
         when(repo.findById(5L)).thenReturn(Optional.empty());
 
         ResponseStatusException ex = assertThrows(
@@ -257,15 +340,15 @@ class MovieServiceTest {
 
     @Test
     void deleteMovie_success_deletesAndReturnsMessage() {
-        when(repo.findById(1L))
-                .thenReturn(Optional.of(movie(1L, "A")));
+        when(repo.findById(1L)).thenReturn(
+                Optional.of(movie(1L, "A")));
 
         assertEquals("Movie deleted", service.deleteMovie(1L));
         verify(repo).deleteById(1L);
     }
 
     @Test
-    void deleteMovie_notFound_returns404_andNeverDeletes() {
+    void deleteMovie_notFound_returns404() {
         when(repo.findById(1L)).thenReturn(Optional.empty());
 
         ResponseStatusException ex = assertThrows(

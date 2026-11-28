@@ -1,3 +1,4 @@
+
 package com.movie.booking;
 
 import java.time.LocalDateTime;
@@ -14,8 +15,14 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 @Service
 public class BookingService {
+
+    private static final Logger logger =
+            LoggerFactory.getLogger(BookingService.class);
 
     @Autowired
     private BookingRepository repo;
@@ -40,8 +47,8 @@ public class BookingService {
         }
 
         if (showId == null ||
-            seatNumber == null ||
-            seatNumber.isBlank()) {
+                seatNumber == null ||
+                seatNumber.isBlank()) {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -51,36 +58,22 @@ public class BookingService {
 
         seatNumber = seatNumber.trim().toUpperCase();
 
-        // -----------------------------------------------------
         // 1. Verify show and seat
-        // -----------------------------------------------------
 
-        checkShowAndSeat(
-                showId,
-                seatNumber
-        );
+        checkShowAndSeat(showId, seatNumber);
 
-        // -----------------------------------------------------
         // 2. Atomically lock seat in Show Service
-        // -----------------------------------------------------
 
-        boolean locked =
-                lockShowSeat(
-                        showId,
-                        seatNumber
-                );
+        boolean locked = lockShowSeat(showId, seatNumber);
 
         if (!locked) {
-
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Seat is already booked or locked"
             );
         }
 
-        // -----------------------------------------------------
         // 3. Create local booking
-        // -----------------------------------------------------
 
         Booking booking;
 
@@ -92,13 +85,18 @@ public class BookingService {
                     seatNumber
             );
 
-        } catch (DataIntegrityViolationException
-                | CannotAcquireLockException e) {
+        } catch (DataIntegrityViolationException |
+                 CannotAcquireLockException e) {
 
-            releaseShowSeat(
-                    showId,
-                    seatNumber
-            );
+            boolean released =
+                    releaseShowSeat(showId, seatNumber);
+
+            if (!released) {
+                logger.error(
+                        "Could not release seat {} for show {} after local booking failure",
+                        seatNumber, showId
+                );
+            }
 
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -107,52 +105,86 @@ public class BookingService {
 
         } catch (RuntimeException e) {
 
-            releaseShowSeat(
-                    showId,
-                    seatNumber
-            );
+            boolean released =
+                    releaseShowSeat(showId, seatNumber);
+
+            if (!released) {
+                logger.error(
+                        "Could not release seat {} for show {} after unexpected booking failure",
+                        seatNumber, showId
+                );
+            }
 
             throw e;
         }
 
-        // -----------------------------------------------------
         // 4. Process payment
-        // -----------------------------------------------------
 
         if (!processPayment(booking)) {
 
-            releaseBooking(booking);
-
-            throw new ResponseStatusException(
-                    HttpStatus.PAYMENT_REQUIRED,
-                    "Payment failed"
+            boolean released = releaseShowSeat(
+                    showId,
+                    seatNumber
             );
+
+            if (released) {
+
+                markBookingCancelled(booking);
+
+                throw new ResponseStatusException(
+                        HttpStatus.PAYMENT_REQUIRED,
+                        "Payment failed"
+                );
+
+            } else {
+
+                markBookingRecoveryRequired(booking);
+
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "Payment failed and seat release could not be confirmed. Booking requires recovery."
+                );
+            }
         }
 
-        // -----------------------------------------------------
         // 5. Confirm local booking
-        // -----------------------------------------------------
 
         booking.setStatus("CONFIRMED");
-
         repo.save(booking);
 
-        // -----------------------------------------------------
         // 6. Convert Show Service LOCKED -> BOOKED
-        // -----------------------------------------------------
 
-        if (!bookShowSeat(
+        boolean seatBooked = bookShowSeat(
                 showId,
-                seatNumber)) {
+                seatNumber
+        );
 
-            booking.setStatus("CANCELLED");
-            booking.setSeatKey(null);
+        if (!seatBooked) {
 
-            repo.save(booking);
+            // Try to compensate by releasing the seat.
+
+            boolean released = releaseShowSeat(
+                    showId,
+                    seatNumber
+            );
+
+            if (released) {
+
+                markBookingCancelled(booking);
+
+            } else {
+
+                // Keep seatKey to prevent duplicate booking.
+
+                markBookingRecoveryRequired(booking);
+
+            }
 
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "Unable to confirm seat with Show Service"
+                    released
+                            ? "Unable to confirm seat. Booking cancelled and seat released."
+                            : "Unable to confirm or release seat. Booking requires recovery."
             );
         }
 
@@ -168,14 +200,13 @@ public class BookingService {
             Long userId,
             String role) {
 
-        Booking booking =
-                repo.findById(id)
-                        .orElseThrow(() ->
-                                new ResponseStatusException(
-                                        HttpStatus.NOT_FOUND,
-                                        "Booking not found"
-                                )
-                        );
+        Booking booking = repo.findById(id)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Booking not found"
+                        )
+                );
 
         if (!"ADMIN".equalsIgnoreCase(role)
                 && !booking.getUserId().equals(userId)) {
@@ -198,12 +229,11 @@ public class BookingService {
             Long userId,
             String role) {
 
-        Booking booking =
-                getBooking(
-                        id,
-                        userId,
-                        role
-                );
+        Booking booking = getBooking(
+                id,
+                userId,
+                role
+        );
 
         if ("CANCELLED".equals(booking.getStatus())) {
 
@@ -213,20 +243,12 @@ public class BookingService {
             );
         }
 
-        // -----------------------------------------------------
-        // Release the physical seat in Show Service.
-        //
-        // This must happen for both:
-        //
-        // LOCKED    -> AVAILABLE
-        // CONFIRMED -> BOOKED -> AVAILABLE
-        // -----------------------------------------------------
+        // Release physical seat first.
 
-        boolean released =
-                releaseShowSeat(
-                        booking.getShowId(),
-                        booking.getSeatNumber()
-                );
+        boolean released = releaseShowSeat(
+                booking.getShowId(),
+                booking.getSeatNumber()
+        );
 
         if (!released) {
 
@@ -236,16 +258,9 @@ public class BookingService {
             );
         }
 
-        // -----------------------------------------------------
-        // Mark local booking as cancelled
-        // -----------------------------------------------------
+        // Cancel local booking only after successful release.
 
-        booking.setStatus("CANCELLED");
-
-        // Clear unique seat key so the seat can be booked again.
-        booking.setSeatKey(null);
-
-        repo.save(booking);
+        markBookingCancelled(booking);
 
         return booking;
     }
@@ -286,6 +301,7 @@ public class BookingService {
         booking.setShowId(showId);
         booking.setSeatNumber(seatNumber);
         booking.setStatus("LOCKED");
+
         booking.setBookedAt(
                 LocalDateTime.now()
         );
@@ -298,6 +314,39 @@ public class BookingService {
     }
 
     // ---------------------------------------------------------
+    // MARK BOOKING CANCELLED
+    // ---------------------------------------------------------
+
+    private void markBookingCancelled(Booking booking) {
+
+        booking.setStatus("CANCELLED");
+        booking.setSeatKey(null);
+
+        repo.save(booking);
+    }
+
+    // ---------------------------------------------------------
+    // MARK BOOKING RECOVERY REQUIRED
+    // ---------------------------------------------------------
+
+    private void markBookingRecoveryRequired(Booking booking) {
+
+        booking.setStatus("RECOVERY_REQUIRED");
+
+        // Keep seatKey to prevent another booking
+        // until the seat state has been reconciled.
+
+        repo.save(booking);
+
+        logger.error(
+                "Booking {} requires recovery. Show ID: {}, Seat: {}",
+                booking.getBookingId(),
+                booking.getShowId(),
+                booking.getSeatNumber()
+        );
+    }
+
+    // ---------------------------------------------------------
     // SHOW SERVICE - CHECK SHOW AND SEAT
     // ---------------------------------------------------------
 
@@ -307,12 +356,11 @@ public class BookingService {
 
         try {
 
-            Map<?, ?> show =
-                    rest.getForObject(
-                            "http://show-service/shows/{id}",
-                            Map.class,
-                            showId
-                    );
+            Map<?, ?> show = rest.getForObject(
+                    "http://show-service/shows/{id}",
+                    Map.class,
+                    showId
+            );
 
             if (show == null) {
 
@@ -322,8 +370,7 @@ public class BookingService {
                 );
             }
 
-            Object status =
-                    show.get("status");
+            Object status = show.get("status");
 
             if (!"ACTIVE".equals(status)) {
 
@@ -413,6 +460,13 @@ public class BookingService {
 
         } catch (RestClientException e) {
 
+            logger.error(
+                    "Failed to confirm seat {} for show {}",
+                    seatNumber,
+                    showId,
+                    e
+            );
+
             return false;
         }
     }
@@ -438,26 +492,15 @@ public class BookingService {
 
         } catch (RestClientException e) {
 
+            logger.error(
+                    "Failed to release seat {} for show {}",
+                    seatNumber,
+                    showId,
+                    e
+            );
+
             return false;
         }
-    }
-
-    // ---------------------------------------------------------
-    // RELEASE LOCAL BOOKING
-    // ---------------------------------------------------------
-
-    private void releaseBooking(
-            Booking booking) {
-
-        booking.setStatus("CANCELLED");
-        booking.setSeatKey(null);
-
-        repo.save(booking);
-
-        releaseShowSeat(
-                booking.getShowId(),
-                booking.getSeatNumber()
-        );
     }
 
     // ---------------------------------------------------------
@@ -468,8 +511,7 @@ public class BookingService {
      * Payment is currently mocked.
      * Replace this with a Payment Service later.
      */
-    private boolean processPayment(
-            Booking booking) {
+    boolean processPayment(Booking booking) {
 
         return true;
     }

@@ -4,6 +4,10 @@ import java.nio.charset.StandardCharsets;
 
 import javax.crypto.SecretKey;
 
+import jakarta.annotation.PostConstruct;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -22,61 +26,119 @@ import reactor.core.publisher.Mono;
 @Component
 public class JwtFilter implements GlobalFilter, Ordered {
 
+    private static final Logger logger =
+            LoggerFactory.getLogger(JwtFilter.class);
+
     @Value("${jwt.secret}")
-	public
-    String secret;
+    private String secret;
+
+    @PostConstruct
+    public void validateSecret() {
+
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException(
+                "JWT_SECRET environment variable is not configured"
+            );
+        }
+
+        if (secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException(
+                "JWT_SECRET must contain at least 32 bytes"
+            );
+        }
+    }
 
     @Override
-    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+    public Mono<Void> filter(
+            ServerWebExchange exchange,
+            GatewayFilterChain chain) {
 
         ServerHttpRequest request = exchange.getRequest();
+
         String path = request.getURI().getPath();
+
         boolean isGet = HttpMethod.GET.equals(request.getMethod());
 
-        boolean isAuthPath = path.equals("/users/register") || path.equals("/users/login");
-        boolean isCatalogPath = path.startsWith("/movies") || path.startsWith("/shows") || path.startsWith("/screens");
+        boolean isAuthPath =
+                path.equals("/users/register") ||
+                path.equals("/users/login");
 
-        // public: register, login, and browsing movies / shows / seat map
+        boolean isCatalogPath =
+                path.startsWith("/movies") ||
+                path.startsWith("/shows") ||
+                path.startsWith("/screens");
+
         if (isAuthPath || (isCatalogPath && isGet)) {
             return chain.filter(exchange);
         }
 
-        // everything else needs a valid JWT
-        String header = request.getHeaders().getFirst("Authorization");
+        String header = request.getHeaders()
+                .getFirst("Authorization");
+
         if (header == null || !header.startsWith("Bearer ")) {
+            logger.warn("JWT missing or invalid Authorization header: {}", path);
             return reject(exchange, HttpStatus.UNAUTHORIZED);
         }
 
         try {
-            SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-            Claims claims = Jwts.parser().verifyWith(key).build()
-                    .parseSignedClaims(header.substring(7)).getPayload();
 
-            String userId = claims.get("userId").toString();
+            SecretKey key = Keys.hmacShaKeyFor(
+                    secret.getBytes(StandardCharsets.UTF_8)
+            );
+
+            Claims claims = Jwts.parser()
+                    .verifyWith(key)
+                    .build()
+                    .parseSignedClaims(header.substring(7))
+                    .getPayload();
+
+            Object idClaim = claims.get("userId");
             String role = claims.get("role", String.class);
 
-            // adding / changing movies, shows, screens is admin only
+            if (idClaim == null || role == null || role.isBlank()) {
+                logger.warn("JWT missing required claims: {}", path);
+                return reject(exchange, HttpStatus.UNAUTHORIZED);
+            }
+
+            String userId = idClaim.toString();
+
             if (isCatalogPath && !"ADMIN".equals(role)) {
                 return reject(exchange, HttpStatus.FORBIDDEN);
             }
 
-            // pass the logged-in user to the services as headers
             ServerHttpRequest newRequest = request.mutate()
-                    .headers(h -> {
-                        h.set("X-User-Id", userId);
-                        h.set("X-User-Role", role);
+                    .headers(headers -> {
+                        headers.remove("X-User-Id");
+                        headers.remove("X-User-Role");
+
+                        headers.set("X-User-Id", userId);
+                        headers.set("X-User-Role", role);
                     })
                     .build();
 
-            return chain.filter(exchange.mutate().request(newRequest).build());
+            return chain.filter(
+                    exchange.mutate().request(newRequest).build()
+            );
 
         } catch (Exception e) {
+
+            logger.error(
+                    "JWT validation failed for path {}: {}",
+                    path,
+                    e.getMessage(),
+                    e
+            );
+
             return reject(exchange, HttpStatus.UNAUTHORIZED);
         }
     }
 
-    Mono<Void> reject(ServerWebExchange exchange, HttpStatus status) {
+    private Mono<Void> reject(
+            ServerWebExchange exchange,
+            HttpStatus status) {
+
         exchange.getResponse().setStatusCode(status);
+
         return exchange.getResponse().setComplete();
     }
 
@@ -84,5 +146,4 @@ public class JwtFilter implements GlobalFilter, Ordered {
     public int getOrder() {
         return -1;
     }
-
 }

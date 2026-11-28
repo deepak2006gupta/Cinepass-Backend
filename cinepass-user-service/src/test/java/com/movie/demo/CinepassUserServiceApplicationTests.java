@@ -1,15 +1,9 @@
+
 package com.movie.demo;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -24,8 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -39,7 +32,6 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT)
 class UserServiceTest {
 
     static final String SECRET =
@@ -53,14 +45,17 @@ class UserServiceTest {
 
     @BeforeEach
     void setUp() {
-        service.secret = SECRET;
+        ReflectionTestUtils.setField(service, "secret", SECRET);
+        service.validateSecret();
     }
 
     private static Map<String, String> map(String... kv) {
         Map<String, String> m = new HashMap<>();
+
         for (int i = 0; i < kv.length; i += 2) {
             m.put(kv[i], kv[i + 1]);
         }
+
         return m;
     }
 
@@ -77,6 +72,7 @@ class UserServiceTest {
 
     private static void assertStatus(
             ResponseStatusException ex, int status, String reason) {
+
         assertEquals(status, ex.getStatusCode().value());
         assertEquals(reason, ex.getReason());
     }
@@ -91,6 +87,8 @@ class UserServiceTest {
                 .parseSignedClaims(token)
                 .getPayload();
     }
+
+    // REGISTRATION TESTS
 
     @Test
     void register_success_hashesPasswordAndAssignsCustomerRole() {
@@ -110,6 +108,21 @@ class UserServiceTest {
 
         assertTrue(new BCryptPasswordEncoder().matches(
                 "secret1", saved.getPasswordHash()));
+    }
+
+    @Test
+    void register_trimsNameAndEmail() {
+        when(repo.findByEmail("a@b.com")).thenReturn(null);
+        when(repo.save(any(User.class)))
+                .thenAnswer(i -> i.getArgument(0));
+
+        User saved = service.register(map(
+                "name", " Alice ",
+                "email", " a@b.com ",
+                "password", "secret1"));
+
+        assertEquals("Alice", saved.getName());
+        assertEquals("a@b.com", saved.getEmail());
     }
 
     @Test
@@ -159,6 +172,18 @@ class UserServiceTest {
     }
 
     @Test
+    void register_blankFields_returns400() {
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.register(map(
+                        "name", " ",
+                        "email", "a@b.com",
+                        "password", "secret1")));
+
+        assertEquals(400, ex.getStatusCode().value());
+    }
+
+    @Test
     void register_duplicateEmail_returns409AndDoesNotSave() {
         when(repo.findByEmail("a@b.com"))
                 .thenReturn(user(1L, "Existing", "a@b.com"));
@@ -174,6 +199,8 @@ class UserServiceTest {
         verify(repo, never()).save(any());
     }
 
+    // LOGIN TESTS
+
     @Test
     void login_success_returnsSignedJwtWithExpectedClaims() {
         User u = user(7L, "Alice", "a@b.com");
@@ -186,6 +213,7 @@ class UserServiceTest {
         assertNotNull(token);
 
         Claims claims = parse(token);
+
         assertEquals("a@b.com", claims.getSubject());
         assertEquals(7L,
                 ((Number) claims.get("userId")).longValue());
@@ -291,7 +319,7 @@ class UserServiceTest {
     }
 
     @Test
-    void login_unknownEmailAndWrongPassword_giveSameMessage_noUserEnumeration() {
+    void login_unknownEmailAndWrongPassword_giveSameMessage() {
         when(repo.findByEmail("a@b.com"))
                 .thenReturn(user(7L, "Alice", "a@b.com"));
         when(repo.findByEmail("x@b.com")).thenReturn(null);
@@ -312,6 +340,8 @@ class UserServiceTest {
         assertEquals(wrongPw.getStatusCode(), noUser.getStatusCode());
     }
 
+    // PROFILE TESTS
+
     @Test
     void getProfile_found_returnsUser() {
         User u = user(3L, "Alice", "a@b.com");
@@ -330,6 +360,8 @@ class UserServiceTest {
 
         assertStatus(ex, 404, "User not found");
     }
+
+    // PROFILE UPDATE TESTS
 
     @Test
     void updateProfile_nameOnly_updatesName() {
@@ -362,7 +394,7 @@ class UserServiceTest {
     }
 
     @Test
-    void updateProfile_emailAlreadyUsedByAnotherUser_returns409() {
+    void updateProfile_emailAlreadyUsed_returns409() {
         User u = user(3L, "Alice", "a@b.com");
         when(repo.findById(3L)).thenReturn(Optional.of(u));
         when(repo.findByEmail("taken@b.com"))
@@ -400,6 +432,30 @@ class UserServiceTest {
 
         assertEquals("Alice", result.getName());
         assertEquals("a@b.com", result.getEmail());
+    }
+
+    @Test
+    void updateProfile_blankName_returns400() {
+        User u = user(3L, "Alice", "a@b.com");
+        when(repo.findById(3L)).thenReturn(Optional.of(u));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateProfile(3L, map("name", " ")));
+
+        assertStatus(ex, 400, "Name cannot be empty");
+    }
+
+    @Test
+    void updateProfile_blankEmail_returns400() {
+        User u = user(3L, "Alice", "a@b.com");
+        when(repo.findById(3L)).thenReturn(Optional.of(u));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateProfile(3L, map("email", " ")));
+
+        assertStatus(ex, 400, "Email cannot be empty");
     }
 
     @Test
