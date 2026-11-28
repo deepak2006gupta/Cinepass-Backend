@@ -35,9 +35,11 @@ public class JwtFilter implements GlobalFilter, Ordered {
 
         boolean isAuthPath = path.equals("/users/register") || path.equals("/users/login");
         boolean isCatalogPath = path.startsWith("/movies") || path.startsWith("/shows") || path.startsWith("/screens");
+        boolean isReviewPath = path.startsWith("/reviews");
+        boolean isAdminPath = path.startsWith("/admin");
 
-        // public: register, login, and browsing movies / shows / seat map
-        if (isAuthPath || (isCatalogPath && isGet)) {
+        // public: register, login, browsing movies / shows / seat map, reading reviews
+        if (isAuthPath || ((isCatalogPath || isReviewPath) && isGet)) {
             return chain.filter(exchange);
         }
 
@@ -57,6 +59,11 @@ public class JwtFilter implements GlobalFilter, Ordered {
 
             // adding / changing movies, shows, screens is admin only
             if (isCatalogPath && !"ADMIN".equals(role)) {
+                return reject(exchange, HttpStatus.FORBIDDEN);
+            }
+
+            // everything under /admin (user management, analytics) is admin only
+            if (isAdminPath && !"ADMIN".equals(role)) {
                 return reject(exchange, HttpStatus.FORBIDDEN);
             }
 

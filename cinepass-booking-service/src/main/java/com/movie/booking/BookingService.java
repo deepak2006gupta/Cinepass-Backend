@@ -17,6 +17,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class BookingService {
 
+    // Must be the same as SEAT_LOCK_MINUTES in Show Service.
+    private static final long LOCK_MINUTES = 10;
+
     @Autowired
     private BookingRepository repo;
 
@@ -25,6 +28,11 @@ public class BookingService {
 
     // ---------------------------------------------------------
     // CREATE BOOKING
+    //
+    // Locks the seat and creates a LOCKED booking.
+    // The user must call PUT /bookings/{id}/confirm within
+    // 10 minutes, otherwise the booking EXPIRES and the seat
+    // is released.
     // ---------------------------------------------------------
 
     public Booking createBooking(
@@ -51,17 +59,33 @@ public class BookingService {
 
         seatNumber = seatNumber.trim().toUpperCase();
 
+        // Taken before the seat is locked, so the booking always
+        // expires slightly BEFORE the seat lock in Show Service.
+        LocalDateTime expiresAt =
+                LocalDateTime.now().plusMinutes(LOCK_MINUTES);
+
         // -----------------------------------------------------
-        // 1. Verify show and seat
+        // 1. Verify show and seat (also returns the show price)
         // -----------------------------------------------------
 
-        checkShowAndSeat(
+        double price = checkShowAndSeat(
                 showId,
                 seatNumber
         );
 
         // -----------------------------------------------------
-        // 2. Atomically lock seat in Show Service
+        // 2. If an old booking for this seat is already past its
+        //    expiry time, expire it now instead of waiting for
+        //    the scheduler.
+        // -----------------------------------------------------
+
+        expireStaleBookingForSeat(
+                showId,
+                seatNumber
+        );
+
+        // -----------------------------------------------------
+        // 3. Atomically lock seat in Show Service
         // -----------------------------------------------------
 
         boolean locked =
@@ -79,17 +103,17 @@ public class BookingService {
         }
 
         // -----------------------------------------------------
-        // 3. Create local booking
+        // 4. Create local booking with status LOCKED
         // -----------------------------------------------------
-
-        Booking booking;
 
         try {
 
-            booking = createLocalBooking(
+            return createLocalBooking(
                     userId,
                     showId,
-                    seatNumber
+                    seatNumber,
+                    price,
+                    expiresAt
             );
 
         } catch (DataIntegrityViolationException
@@ -114,14 +138,80 @@ public class BookingService {
 
             throw e;
         }
+    }
+
+    // ---------------------------------------------------------
+    // CONFIRM BOOKING
+    // ---------------------------------------------------------
+
+    public Booking confirmBooking(
+            Long id,
+            Long userId,
+            String role) {
+
+        Booking booking =
+                getBooking(
+                        id,
+                        userId,
+                        role
+                );
+
+        if ("CONFIRMED".equals(booking.getStatus())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Booking is already confirmed"
+            );
+        }
+
+        if ("CANCELLED".equals(booking.getStatus())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Booking is cancelled"
+            );
+        }
+
+        if ("EXPIRED".equals(booking.getStatus())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Booking has expired"
+            );
+        }
+
+        // status is LOCKED from here on
+
+        LocalDateTime now =
+                LocalDateTime.now();
+
+        if (booking.getExpiresAt() == null ||
+            !booking.getExpiresAt().isAfter(now)) {
+
+            expireBooking(booking);
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Booking has expired"
+            );
+        }
 
         // -----------------------------------------------------
-        // 4. Process payment
+        // Payment (mocked)
         // -----------------------------------------------------
 
         if (!processPayment(booking)) {
 
-            releaseBooking(booking);
+            repo.closeIfLocked(
+                    booking.getBookingId(),
+                    "CANCELLED",
+                    LocalDateTime.now()
+            );
+
+            releaseShowSeat(
+                    booking.getShowId(),
+                    booking.getSeatNumber()
+            );
 
             throw new ResponseStatusException(
                     HttpStatus.PAYMENT_REQUIRED,
@@ -130,25 +220,18 @@ public class BookingService {
         }
 
         // -----------------------------------------------------
-        // 5. Confirm local booking
-        // -----------------------------------------------------
-
-        booking.setStatus("CONFIRMED");
-
-        repo.save(booking);
-
-        // -----------------------------------------------------
-        // 6. Convert Show Service LOCKED -> BOOKED
+        // Show Service: LOCKED -> BOOKED
         // -----------------------------------------------------
 
         if (!bookShowSeat(
-                showId,
-                seatNumber)) {
+                booking.getShowId(),
+                booking.getSeatNumber())) {
 
-            booking.setStatus("CANCELLED");
-            booking.setSeatKey(null);
-
-            repo.save(booking);
+            repo.closeIfLocked(
+                    booking.getBookingId(),
+                    "CANCELLED",
+                    LocalDateTime.now()
+            );
 
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
@@ -156,7 +239,39 @@ public class BookingService {
             );
         }
 
-        return booking;
+        // -----------------------------------------------------
+        // Local booking: LOCKED -> CONFIRMED
+        // -----------------------------------------------------
+
+        int updated =
+                repo.confirmIfLocked(
+                        booking.getBookingId(),
+                        LocalDateTime.now()
+                );
+
+        if (updated == 0) {
+
+            // The scheduler expired the booking at the very same
+            // moment. Undo the seat so nothing stays BOOKED.
+
+            releaseShowSeat(
+                    booking.getShowId(),
+                    booking.getSeatNumber()
+            );
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Booking has expired"
+            );
+        }
+
+        return repo.findById(booking.getBookingId())
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Booking not found"
+                        )
+                );
     }
 
     // ---------------------------------------------------------
@@ -213,6 +328,14 @@ public class BookingService {
             );
         }
 
+        if ("EXPIRED".equals(booking.getStatus())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Booking has already expired"
+            );
+        }
+
         // -----------------------------------------------------
         // Release the physical seat in Show Service.
         //
@@ -245,6 +368,10 @@ public class BookingService {
         // Clear unique seat key so the seat can be booked again.
         booking.setSeatKey(null);
 
+        booking.setUpdatedAt(
+                LocalDateTime.now()
+        );
+
         repo.save(booking);
 
         return booking;
@@ -272,13 +399,107 @@ public class BookingService {
     }
 
     // ---------------------------------------------------------
+    // EXPIRE BOOKINGS (called by BookingExpirationScheduler)
+    // ---------------------------------------------------------
+
+    public int expireDueBookings() {
+
+        List<Booking> due =
+                repo.findByStatusAndExpiresAtLessThanEqual(
+                        "LOCKED",
+                        LocalDateTime.now()
+                );
+
+        int expired = 0;
+
+        for (Booking booking : due) {
+
+            try {
+
+                if (expireBooking(booking)) {
+                    expired++;
+                }
+
+            } catch (RuntimeException e) {
+
+                // one bad booking must not stop the others
+                System.out.println(
+                        "Could not expire booking " +
+                        booking.getBookingId() +
+                        ": " + e.getMessage()
+                );
+            }
+        }
+
+        return expired;
+    }
+
+    // ---------------------------------------------------------
+    // EXPIRE ONE BOOKING
+    //
+    // The atomic update only succeeds if the booking is still
+    // LOCKED and its time is really over. Then the seat is
+    // released in Show Service.
+    // ---------------------------------------------------------
+
+    private boolean expireBooking(
+            Booking booking) {
+
+        int updated =
+                repo.expireIfDue(
+                        booking.getBookingId(),
+                        LocalDateTime.now()
+                );
+
+        if (updated == 0) {
+            return false;
+        }
+
+        try {
+
+            releaseShowSeat(
+                    booking.getShowId(),
+                    booking.getSeatNumber()
+            );
+
+        } catch (RuntimeException e) {
+
+            // Not serious: the seat lock in Show Service
+            // also expires by itself.
+        }
+
+        return true;
+    }
+
+    private void expireStaleBookingForSeat(
+            Long showId,
+            String seatNumber) {
+
+        Booking existing =
+                repo.findBySeatKey(
+                        showId + "-" + seatNumber
+                );
+
+        if (existing != null &&
+            "LOCKED".equals(existing.getStatus())) {
+
+            expireBooking(existing);
+        }
+    }
+
+    // ---------------------------------------------------------
     // CREATE LOCAL BOOKING
     // ---------------------------------------------------------
 
     private Booking createLocalBooking(
             Long userId,
             Long showId,
-            String seatNumber) {
+            String seatNumber,
+            double price,
+            LocalDateTime expiresAt) {
+
+        LocalDateTime now =
+                LocalDateTime.now();
 
         Booking booking = new Booking();
 
@@ -286,9 +507,10 @@ public class BookingService {
         booking.setShowId(showId);
         booking.setSeatNumber(seatNumber);
         booking.setStatus("LOCKED");
-        booking.setBookedAt(
-                LocalDateTime.now()
-        );
+        booking.setBookedAt(now);
+        booking.setUpdatedAt(now);
+        booking.setExpiresAt(expiresAt);
+        booking.setTotalAmount(price);
 
         booking.setSeatKey(
                 showId + "-" + seatNumber
@@ -299,9 +521,10 @@ public class BookingService {
 
     // ---------------------------------------------------------
     // SHOW SERVICE - CHECK SHOW AND SEAT
+    // Returns the show price.
     // ---------------------------------------------------------
 
-    private void checkShowAndSeat(
+    private double checkShowAndSeat(
             Long showId,
             String seatNumber) {
 
@@ -339,6 +562,15 @@ public class BookingService {
                     showId,
                     seatNumber
             );
+
+            Object price =
+                    show.get("price");
+
+            if (price instanceof Number) {
+                return ((Number) price).doubleValue();
+            }
+
+            return 0.0;
 
         } catch (HttpClientErrorException.NotFound e) {
 
@@ -436,28 +668,17 @@ public class BookingService {
 
             return true;
 
+        } catch (HttpClientErrorException.Conflict e) {
+
+            // Show Service answers 409 when the seat is already
+            // AVAILABLE (for example its lock already expired).
+            // The seat is free, so this is a success for us.
+            return true;
+
         } catch (RestClientException e) {
 
             return false;
         }
-    }
-
-    // ---------------------------------------------------------
-    // RELEASE LOCAL BOOKING
-    // ---------------------------------------------------------
-
-    private void releaseBooking(
-            Booking booking) {
-
-        booking.setStatus("CANCELLED");
-        booking.setSeatKey(null);
-
-        repo.save(booking);
-
-        releaseShowSeat(
-                booking.getShowId(),
-                booking.getSeatNumber()
-        );
     }
 
     // ---------------------------------------------------------

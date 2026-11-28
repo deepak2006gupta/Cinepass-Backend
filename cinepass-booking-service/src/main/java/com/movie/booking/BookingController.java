@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -27,6 +28,7 @@ public class BookingController {
     // after it validates the JWT.
 
     // ---------------- create booking ----------------
+    // Returns a LOCKED booking. Confirm it within 10 minutes.
 
     @PostMapping("/bookings")
     @ResponseStatus(HttpStatus.CREATED)
@@ -38,6 +40,21 @@ public class BookingController {
                 userId,
                 booking.getShowId(),
                 booking.getSeatNumber()
+        );
+    }
+
+    // ---------------- confirm booking ----------------
+
+    @PutMapping("/bookings/{id}/confirm")
+    public Booking confirmBooking(
+            @PathVariable Long id,
+            @RequestHeader("X-User-Id") Long userId,
+            @RequestHeader("X-User-Role") String role) {
+
+        return service.confirmBooking(
+                id,
+                userId,
+                role
         );
     }
 

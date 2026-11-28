@@ -23,6 +23,7 @@ public class Booking {
 
     private String seatNumber;
 
+    // LOCKED, CONFIRMED, EXPIRED or CANCELLED
     private String status;
 
     private LocalDateTime bookedAt;
@@ -30,6 +31,16 @@ public class Booking {
     @JsonIgnore
     @Column(unique = true)
     private String seatKey;
+
+    // New fields are wrapper types so they can be NULL for old rows.
+
+    // A LOCKED booking must be confirmed before this time.
+    private LocalDateTime expiresAt;
+
+    private LocalDateTime updatedAt;
+
+    // Show price at the time of booking.
+    private Double totalAmount;
 
     public Long getBookingId() {
         return bookingId;
@@ -85,5 +96,29 @@ public class Booking {
 
     public void setSeatKey(String seatKey) {
         this.seatKey = seatKey;
+    }
+
+    public LocalDateTime getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(LocalDateTime expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public Double getTotalAmount() {
+        return totalAmount;
+    }
+
+    public void setTotalAmount(Double totalAmount) {
+        this.totalAmount = totalAmount;
     }
 }
