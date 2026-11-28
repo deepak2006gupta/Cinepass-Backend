@@ -3,6 +3,7 @@ package com.movie.user;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 import javax.crypto.SecretKey;
@@ -22,6 +23,7 @@ import io.jsonwebtoken.security.Keys;
 public class UserService {
 
     private final UserRepository repo;
+
     private final BCryptPasswordEncoder encoder =
             new BCryptPasswordEncoder();
 
@@ -34,20 +36,18 @@ public class UserService {
 
     @PostConstruct
     public void validateSecret() {
-
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException(
-                    "JWT_SECRET environment variable is not configured"
-            );
+                    "JWT_SECRET environment variable is not configured");
         }
 
         if (secret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException(
-                    "JWT_SECRET must contain at least 32 bytes"
-            );
+                    "JWT_SECRET must contain at least 32 bytes");
         }
     }
 
+    // REGISTER USER
     public User register(Map<String, String> body) {
 
         String name = body.get("name");
@@ -60,18 +60,22 @@ public class UserService {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "name, email and password are required"
-            );
+                    "name, email and password are required");
         }
 
         name = name.trim();
-        email = email.trim();
+        email = email.trim().toLowerCase();
+
+        if (!email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid email format");
+        }
 
         if (repo.findByEmail(email) != null) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "Email already registered"
-            );
+                    "Email already registered");
         }
 
         User user = new User();
@@ -79,10 +83,12 @@ public class UserService {
         user.setEmail(email);
         user.setPasswordHash(encoder.encode(password));
         user.setRole("CUSTOMER");
+        user.setEnabled(true);
 
         return repo.save(user);
     }
 
+    // LOGIN USER
     public String login(Map<String, String> body) {
 
         String email = body.get("email");
@@ -93,33 +99,40 @@ public class UserService {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "email and password are required"
-            );
+                    "email and password are required");
         }
 
-        User user = repo.findByEmail(email.trim());
+        email = email.trim().toLowerCase();
+
+        User user = repo.findByEmail(email);
 
         if (user == null
                 || !encoder.matches(password, user.getPasswordHash())) {
 
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Invalid email or password"
-            );
+                    "Invalid email or password");
+        }
+
+        if (!user.isEnabled()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Account is disabled");
         }
 
         return createToken(user);
     }
 
+    // GET USER PROFILE
     public User getProfile(Long userId) {
 
         return repo.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
-                        "User not found"
-                ));
+                        "User not found"));
     }
 
+    // UPDATE USER PROFILE
     public User updateProfile(Long userId, Map<String, String> body) {
 
         User user = getProfile(userId);
@@ -129,49 +142,148 @@ public class UserService {
 
         if (name != null) {
 
-            if (name.isBlank()) {
+            name = name.trim();
+
+            if (name.isEmpty()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Name cannot be empty"
-                );
+                        "Name cannot be empty");
             }
 
-            user.setName(name.trim());
+            user.setName(name);
         }
 
         if (email != null) {
 
-            if (email.isBlank()) {
+            email = email.trim().toLowerCase();
+
+            if (email.isEmpty()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Email cannot be empty"
-                );
+                        "Email cannot be empty");
             }
 
-            email = email.trim();
-
-            if (!email.equals(user.getEmail())) {
-
-                if (repo.findByEmail(email) != null) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Email already registered"
-                    );
-                }
-
-                user.setEmail(email);
+            if (!email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invalid email format");
             }
+
+            if (!email.equals(user.getEmail())
+                    && repo.findByEmail(email) != null) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Email already registered");
+            }
+
+            user.setEmail(email);
         }
 
         return repo.save(user);
     }
 
-    // JWT access token valid for 24 hours
-    private String createToken(User user) {
+    // CHANGE PASSWORD
+    public User changePassword(Long userId, Map<String, String> body) {
+
+        User user = getProfile(userId);
+
+        String oldPassword = body.get("oldPassword");
+        String newPassword = body.get("newPassword");
+
+        if (oldPassword == null || oldPassword.isBlank()
+                || newPassword == null || newPassword.isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Old password and new password are required");
+        }
+
+        if (!encoder.matches(oldPassword, user.getPasswordHash())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Incorrect old password");
+        }
+
+        if (oldPassword.equals(newPassword)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "New password must be different");
+        }
+
+        user.setPasswordHash(encoder.encode(newPassword));
+
+        return repo.save(user);
+    }
+
+    // DEACTIVATE ACCOUNT
+    public User deactivateAccount(Long userId) {
+
+        User user = getProfile(userId);
+
+        if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Administrator account cannot be deactivated here");
+        }
+
+        user.setEnabled(false);
+
+        return repo.save(user);
+    }
+
+    // GET ALL USERS (ADMIN)
+    public List<User> getAllUsers(String role) {
+
+        requireAdmin(role);
+
+        return repo.findAll();
+    }
+
+    // GET USER BY ID (ADMIN)
+    public User getUserById(Long userId, String role) {
+
+        requireAdmin(role);
+
+        return getProfile(userId);
+    }
+
+    // UPDATE USER STATUS (ADMIN)
+    public User updateUserStatus(
+            Long userId,
+            boolean enabled,
+            String role) {
+
+        requireAdmin(role);
+
+        User user = getProfile(userId);
+
+        if ("ADMIN".equalsIgnoreCase(user.getRole()) && !enabled) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Administrator account cannot be disabled here");
+        }
+
+        user.setEnabled(enabled);
+
+        return repo.save(user);
+    }
+
+    // ADMIN AUTHORIZATION
+    private void requireAdmin(String role) {
+
+        if (role == null || !"ADMIN".equalsIgnoreCase(role)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Administrator access required");
+        }
+    }
+
+    // GENERATE JWT (24 HOURS)
+    String createToken(User user) {
 
         SecretKey key = Keys.hmacShaKeyFor(
-                secret.getBytes(StandardCharsets.UTF_8)
-        );
+                secret.getBytes(StandardCharsets.UTF_8));
 
         return Jwts.builder()
                 .subject(user.getEmail())
@@ -179,8 +291,8 @@ public class UserService {
                 .claim("role", user.getRole())
                 .issuedAt(new Date())
                 .expiration(new Date(
-                        System.currentTimeMillis() + 24 * 60 * 60 * 1000
-                ))
+                        System.currentTimeMillis()
+                        + 24 * 60 * 60 * 1000))
                 .signWith(key)
                 .compact();
     }

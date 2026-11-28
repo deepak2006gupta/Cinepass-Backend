@@ -1,15 +1,19 @@
+
 package com.movie.user;
 
-
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -29,16 +33,63 @@ public class UserController {
         return Map.of("token", service.login(body));
     }
 
-    // X-User-Id is added by the API Gateway after it validates the JWT
+    // Get logged-in user's profile
     @GetMapping("/users/profile")
     public User getProfile(@RequestHeader("X-User-Id") Long userId) {
         return service.getProfile(userId);
     }
 
+    // Update logged-in user's profile
     @PutMapping("/users/profile")
-    public User updateProfile(@RequestHeader("X-User-Id") Long userId,
-                              @RequestBody Map<String, String> body) {
+    public User updateProfile(
+            @RequestHeader("X-User-Id") Long userId,
+            @RequestBody Map<String, String> body) {
+
         return service.updateProfile(userId, body);
+    }
+
+    // Change password
+    @PutMapping("/users/change-password")
+    public User changePassword(
+            @RequestHeader("X-User-Id") Long userId,
+            @RequestBody Map<String, String> body) {
+
+        return service.changePassword(userId, body);
+    }
+
+    // Deactivate logged-in user's account
+    @DeleteMapping("/users/account")
+    public User deactivateAccount(
+            @RequestHeader("X-User-Id") Long userId) {
+
+        return service.deactivateAccount(userId);
+    }
+
+    // Admin: Get all users
+    @GetMapping("/admin/users")
+    public List<User> getAllUsers(
+            @RequestHeader("X-User-Role") String role) {
+
+        return service.getAllUsers(role);
+    }
+
+    // Admin: Get user by ID
+    @GetMapping("/admin/users/{id}")
+    public User getUserById(
+            @PathVariable Long id,
+            @RequestHeader("X-User-Role") String role) {
+
+        return service.getUserById(id, role);
+    }
+
+    // Admin: Enable or disable user account
+    @PutMapping("/admin/users/{id}/status")
+    public User updateUserStatus(
+            @PathVariable Long id,
+            @RequestParam boolean enabled,
+            @RequestHeader("X-User-Role") String role) {
+
+        return service.updateUserStatus(id, enabled, role);
     }
 
 }
