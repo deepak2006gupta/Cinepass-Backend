@@ -23,6 +23,7 @@ import reactor.core.publisher.Mono;
 public class JwtFilter implements GlobalFilter, Ordered {
 
     @Value("${jwt.secret}")
+	public
     String secret;
 
     @Override

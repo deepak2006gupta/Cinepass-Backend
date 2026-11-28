@@ -22,6 +22,7 @@ public class UserService {
     UserRepository repo;
 
     @Value("${jwt.secret}")
+	public
     String secret;
 
     BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();

@@ -1,0 +1,72 @@
+
+# ==============================
+# Java / Maven
+# ==============================
+**/target/
+**/build/
+*.class
+*.jar
+*.war
+*.ear
+
+# Maven generated files
+**/dependency-reduced-pom.xml
+
+# ==============================
+# Environment variables / Secrets
+# ==============================
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Local configuration overrides
+**/application-local.properties
+**/application-local.yml
+**/application-local.yaml
+
+# ==============================
+# IDE files
+# ==============================
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.factorypath
+
+# VS Code
+.vscode/
+
+# ==============================
+# Logs
+# ==============================
+*.log
+logs/
+
+# ==============================
+# Operating System
+# ==============================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==============================
+# Test / Coverage reports
+# ==============================
+**/coverage/
+**/jacoco/
+**/surefire-reports/
+
+# ==============================
+# Temporary files
+# ==============================
+*.tmp
+*.bak
+*.swp
+
+# ==============================
+# Docker local data
+# ==============================
+**/docker-data/
+**/volumes/
