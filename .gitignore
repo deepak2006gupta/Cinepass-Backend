@@ -71,3 +71,10 @@ desktop.ini
 # ==============================
 **/docker-data/
 **/volumes/
+
+# Local database files and backups
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.backup

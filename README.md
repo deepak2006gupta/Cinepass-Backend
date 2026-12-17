@@ -1,198 +1,141 @@
-# 🎬 CinePass – Cinema Ticket Booking System
+# CinePass - Cinema Ticket Booking System
 
-## 📌 Project Overview
+CinePass is a Java 21 and Spring Boot microservices application for browsing movies and shows, managing seats, and booking cinema tickets.
 
-CinePass is a microservices-based Cinema Ticket Booking System developed using **Java Spring Boot and Service-Oriented Architecture (SOA)**.
+## Services
 
-The application allows users to register, log in, explore movies, view available shows, select seats and book cinema tickets. It uses independent microservices to improve modularity, scalability, maintainability and reliability.
+| Service | Responsibility | Local address |
+|---|---|---|
+| API Gateway | Client entry point, routing, and JWT validation | http://localhost:8085 |
+| User Service | Registration, login, profiles, and user administration | Internal: 8081 |
+| Movie Service | Movie catalogue | Internal: 8082 |
+| Show Service | Shows, screens, and seat availability | Internal: 8083 |
+| Booking Service | Booking creation, cancellation, and lookup | Internal: 8084 |
+| Eureka Server | Service discovery dashboard | http://localhost:8761 |
+| PostgreSQL | Persistent storage for each service | localhost:5432 |
 
-## 🎯 Project Objectives
+With Docker Compose, only the API Gateway is exposed to other machines by default. PostgreSQL and Eureka are bound to `127.0.0.1`; the application services are reachable through the Compose network.
 
-- Develop a cinema ticket booking application using microservices architecture.
-- Implement communication between services using REST APIs.
-- Provide secure authentication using JWT.
-- Manage movies, shows, users and bookings.
-- Prevent double booking through seat allocation and locking.
-- Integrate PostgreSQL for persistent data storage.
+## Technology
 
-## 🏗️ System Architecture
-
-CinePass follows a microservices architecture consisting of independent services.
-
-### Microservices
-
-| Service | Responsibility |
-|---|---|
-| Eureka Server | Service registration and discovery |
-| API Gateway | Central entry point and request routing |
-| User Service | User registration, login and authentication |
-| Movie Service | Movie details and movie management |
-| Show Service | Show management and seat availability |
-| Booking Service | Ticket booking and seat allocation |
-
-### Architecture Flow
-
-Client → API Gateway → Microservices → PostgreSQL
-
-Eureka Server manages service registration and discovery.
-
-## 🛠️ Technologies Used
-
-| Technology | Purpose |
-|---|---|
-| Java 21 | Programming language |
-| Spring Boot | Backend development |
-| Spring Cloud | Microservices development |
-| Netflix Eureka | Service discovery |
-| Spring Cloud Gateway | API routing |
-| Spring Security | Application security |
-| JWT | Authentication |
-| BCrypt | Password hashing |
-| Spring Data JPA | Database operations |
-| PostgreSQL | Database management |
-| Maven | Dependency management |
-| Git & GitHub | Version control |
-
-## ✨ Key Features
-
-### 1. User Management
-- User registration and login.
-- Secure password hashing using BCrypt.
-- JWT-based authentication.
-- Role-based authorization.
-
-### 2. Movie Management
-- Add new movies.
-- View available movies.
-- Update movie information.
-- Delete movie records.
-
-### 3. Show Management
-- Manage movie shows.
-- Display show information.
-- Track seat availability.
-
-### 4. Ticket Booking
-- Select movies and shows.
-- Choose available seats.
-- Lock selected seats for 10 minutes.
-- Confirm bookings.
-- Automatically release seats when the booking lock expires.
-
-### 5. Security
-- JWT token generation and validation.
-- Protected API endpoints.
-- Role-based access control.
-- Secure password storage.
-
-## 🔄 Booking Workflow
-
-1. User registers or logs into the application.
-2. User receives a JWT authentication token.
-3. User views available movies.
-4. User selects a movie and show.
-5. User selects an available seat.
-6. The selected seat is locked for 10 minutes.
-7. Booking is confirmed.
-8. If booking is not completed within the lock period, the seat becomes available again.
-
-## 🔐 Security Implementation
-
-CinePass uses Spring Security and JWT for secure access.
-
-- BCrypt is used for password hashing.
-- JWT is used to authenticate users.
-- Protected endpoints require valid authentication.
-- Role-based authorization restricts access to specific operations.
-
-## 🗄️ Database Integration
-
-PostgreSQL is used for storing application data.
-
-Spring Data JPA is used for database connectivity and CRUD operations.
-
-Main database operations:
-- Create records.
-- Read records.
-- Update records.
-- Delete records.
-
-## 🔗 REST API Development
-
-The application uses RESTful APIs for communication between microservices.
-
-| HTTP Method | Operation |
-|---|---|
-| GET | Retrieve information |
-| POST | Create new records |
-| PUT | Update existing records |
-| DELETE | Delete records |
-
-Postman is used for API testing and validation.
-
-## 🚀 How to Run the Project
-
-### Prerequisites
-
-- Java 21
+- Java 21, Spring Boot, Spring Cloud Gateway, and Netflix Eureka
+- PostgreSQL and Spring Data JPA
+- JWT authentication and BCrypt password hashing
 - Maven
-- PostgreSQL
-- Eclipse IDE / IntelliJ IDEA
-- Postman
+- Docker and Docker Compose
 
-### Steps
+## Requirements
 
-1. Clone the repository:
+- Git
+- Docker Desktop with Docker Compose v2 (or Docker Engine and the Compose plugin)
+- A terminal with OpenSSL available to generate a JWT secret, or another secure random generator
 
-   ```bash
-   git clone <your-github-repository-url>
-   ```
+For running services outside Docker, install Java 21, Maven, and PostgreSQL.
 
-2. Open the project in your IDE.
+## Run with Docker Compose
 
-3. Configure PostgreSQL database credentials in the respective `application.properties` files.
+Clone the repository and enter it:
 
-4. Start the Eureka Server.
+```powershell
+git clone https://github.com/deepak2006gupta/Cinepass-Backend.git
+cd Cinepass-Backend
+```
 
-5. Start the individual microservices.
+Create a local `.env` file in the repository root. It is ignored by Git. Generate a unique database password and a JWT key of at least 32 bytes; for example, in PowerShell with OpenSSL installed:
 
-6. Start the API Gateway.
+```powershell
+@"
+DB_PASSWORD=replace-with-a-strong-database-password
+JWT_SECRET=$(openssl rand -base64 48)
+"@ | Set-Content -Encoding ascii .env
+```
 
-7. Verify service registration through the Eureka Dashboard.
+Build the service images, then start the stack:
 
-8. Test the REST APIs using Postman.
+```powershell
+docker compose build
+docker compose up -d
+```
 
-## 🧪 Testing
+Check container status and logs:
 
-The application can be tested using Postman.
+```powershell
+docker compose ps
+docker compose logs -f
+```
 
-Testing includes:
-- User registration and login.
-- JWT authentication.
-- Movie CRUD operations.
-- Show management.
-- Seat availability.
-- Ticket booking.
-- API response validation.
+Open the API through http://localhost:8085. The Eureka dashboard is at http://localhost:8761. PostgreSQL is available locally on `127.0.0.1:5432` for development tools. The database and Eureka ports are not published to other machines by this Compose configuration.
 
-## 📌 Future Enhancements
+To stop the services while retaining database data:
 
-- Online payment gateway integration.
-- Email and SMS booking notifications.
-- QR-code-based ticket generation.
-- Improved analytics and reporting.
-- Enhanced booking experience.
+```powershell
+docker compose down
+```
 
-## 🎓 Academic Project
+To remove the database volume and all stored project data as well:
 
-**Project Name:** CinePass – Cinema Ticket Booking System
+```powershell
+docker compose down --volumes
+```
 
-**Course:** SOA Programming
+The PostgreSQL initialization script creates four databases: `cinepass_user`, `cinepass_movie`, `cinepass_show`, and `cinepass_booking`. The init script runs when the PostgreSQL data volume is first created. If you change it later, existing volumes are not initialized again automatically.
 
-**Course Code:** 24SDCS03A
+## Run services outside Docker
 
-**Academic Year:** 2026–2027
+Each service has its own Maven project and wrapper. Start PostgreSQL and Eureka first, then set the environment variables used by the relevant service. All database-backed services require `DB_PASSWORD`; user-service and api-gateway also require the same `JWT_SECRET` (at least 32 bytes). Services accept optional `DB_URL`, `DB_USERNAME`, and `EUREKA_URL` values; see each service's `src/main/resources/application.properties` for defaults.
 
----
+From each service directory, run the wrapper:
 
-⭐ Developed as an academic project using Java Spring Boot and Microservices Architecture.
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Start Eureka first, then user, movie, show, and booking services, and finally the API Gateway. For local development, the defaults expect PostgreSQL on `localhost:5432`, Eureka on `localhost:8761`, and the individual service ports listed above.
+
+## API overview
+
+Requests go through the API Gateway on port `8085`.
+
+| Area | Example endpoints |
+|---|---|
+| Authentication | `POST /users/register`, `POST /users/login` |
+| User profile | `GET/PUT /users/profile`, `PUT /users/change-password`, `DELETE /users/account` |
+| Admin users | `GET /admin/users`, `GET /admin/users/{id}`, `PUT /admin/users/{id}/status?enabled=true` |
+| Movies | `GET /movies`, `GET /movies/{id}`, `POST /movies`, `PUT /movies/{id}`, `DELETE /movies/{id}` |
+| Shows and seats | `GET /shows`, `GET /shows/{id}/seats`, plus show and seat management endpoints |
+| Screens | `GET /screens`, `POST /screens` |
+| Bookings | `POST /bookings`, `GET /bookings/{id}`, `GET /bookings/user/{userId}`, `DELETE /bookings/{id}` |
+
+Registration and login are public. Movie, show, and screen GET requests are public; other requests require `Authorization: Bearer <token>`. The Gateway restricts movie, show, and screen write operations to tokens with the `ADMIN` role. Booking and profile routes require authentication, with ownership checks for user data.
+
+To register, send JSON to `POST /users/register`:
+
+```json
+{
+  "name": "Alex Example",
+  "email": "alex@example.com",
+  "password": "choose-a-strong-password"
+}
+```
+
+Then send the same email and password to `POST /users/login`. Use the returned token as a bearer token on protected requests. Do not commit real passwords, JWT secrets, or a populated `.env` file.
+
+## Booking behavior
+
+The booking flow checks the show and seat, requests a time-limited seat lock from Show Service, and records the booking. It then runs the project's payment-processing step and attempts to confirm the seat. If a cross-service operation fails, the booking service attempts compensating actions; unresolved cases are marked `RECOVERY_REQUIRED`. This project does not integrate a real external payment provider.
+
+## Build and tests
+
+Run a service's test suite from its directory:
+
+```powershell
+.\mvnw.cmd test
+```
+
+Docker image builds currently skip tests (`mvn -DskipTests package`); run the tests separately before relying on a build.
+
+## Project information
+
+- Course: SOA Programming
+- Course code: 24SDCS03A
+- Academic year: 2026-2027
