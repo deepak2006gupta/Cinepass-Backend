@@ -47,8 +47,18 @@ Create a local `.env` file in the repository root. It is ignored by Git. Generat
 @"
 DB_PASSWORD=replace-with-a-strong-database-password
 JWT_SECRET=$(openssl rand -base64 48)
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=$(openssl rand -base64 24)
 "@ | Set-Content -Encoding ascii .env
 ```
+
+On the first start, the user service creates this administrator only when both `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set. Use a unique email and keep the generated password private. After the first successful start, remove both `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env`, then recreate the user service:
+
+```powershell
+docker compose up -d --force-recreate user-service
+```
+
+The created administrator remains in the database; removing the bootstrap variables prevents the credentials from being supplied to the service on later starts. If both variables are absent, no administrator is created. If only one is set, the user service fails at startup.
 
 Build the service images, then start the stack:
 
@@ -79,6 +89,8 @@ docker compose down --volumes
 ```
 
 The PostgreSQL initialization script creates four databases: `cinepass_user`, `cinepass_movie`, `cinepass_show`, and `cinepass_booking`. The init script runs when the PostgreSQL data volume is first created. If you change it later, existing volumes are not initialized again automatically.
+
+For an installation that already ran the old application, changing the bootstrap code does not remove an administrator already stored in PostgreSQL. Change that account's password immediately before exposing the updated service.
 
 ## Run services outside Docker
 

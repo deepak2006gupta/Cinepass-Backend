@@ -20,6 +20,7 @@ services:
 
   eureka-server:
     image: cinepass-eureka-server:latest
+    build: ./cinepass-eureka-server
     container_name: cinepass-eureka-server
     restart: unless-stopped
     ports:
@@ -27,6 +28,7 @@ services:
 
   user-service:
     image: cinepass-user-service:latest
+    build: ./cinepass-user-service
     container_name: cinepass-user-service
     restart: unless-stopped
     environment:
@@ -36,6 +38,8 @@ services:
       DB_USERNAME: postgres
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -44,6 +48,7 @@ services:
 
   movie-service:
     image: cinepass-movie-service:latest
+    build: ./cinepass-movie-service
     container_name: cinepass-movie-service
     restart: unless-stopped
     environment:
@@ -60,6 +65,7 @@ services:
 
   show-service:
     image: cinepass-show-service:latest
+    build: ./cinepass-show-service
     container_name: cinepass-show-service
     restart: unless-stopped
     environment:
@@ -76,6 +82,7 @@ services:
 
   booking-service:
     image: cinepass-booking-service:latest
+    build: ./cinepass-booking-service
     container_name: cinepass-booking-service
     restart: unless-stopped
     environment:
@@ -92,6 +99,7 @@ services:
 
   api-gateway:
     image: cinepass-api-gateway:latest
+    build: ./cinepass-api-gateway
     container_name: cinepass-api-gateway
     restart: unless-stopped
     ports:
