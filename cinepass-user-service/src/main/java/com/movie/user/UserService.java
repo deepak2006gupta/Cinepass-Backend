@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.crypto.SecretKey;
 
@@ -16,6 +17,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 
@@ -169,15 +172,16 @@ public class UserService {
                         "Invalid email format");
             }
 
-            if (!email.equals(user.getEmail())
-                    && repo.findByEmail(email) != null) {
+            if (!email.equals(user.getEmail())) {
+                if (repo.findByEmail(email) != null) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Email already registered");
+                }
 
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Email already registered");
+                user.setEmail(email);
+                user.setTokenVersion(user.getTokenVersion() + 1);
             }
-
-            user.setEmail(email);
         }
 
         return repo.save(user);
@@ -212,6 +216,7 @@ public class UserService {
         }
 
         user.setPasswordHash(encoder.encode(newPassword));
+        user.setTokenVersion(user.getTokenVersion() + 1);
 
         return repo.save(user);
     }
@@ -228,6 +233,7 @@ public class UserService {
         }
 
         user.setEnabled(false);
+        user.setTokenVersion(user.getTokenVersion() + 1);
 
         return repo.save(user);
     }
@@ -264,7 +270,10 @@ public class UserService {
                     "Administrator account cannot be disabled here");
         }
 
-        user.setEnabled(enabled);
+        if (user.isEnabled() != enabled) {
+            user.setEnabled(enabled);
+            user.setTokenVersion(user.getTokenVersion() + 1);
+        }
 
         return repo.save(user);
     }
@@ -279,6 +288,40 @@ public class UserService {
         }
     }
 
+    /**
+     * Confirms that a signed token still matches the current account state.
+     * Used only by the API Gateway over the private service network.
+     */
+    public boolean isTokenCurrent(String authorizationHeader) {
+        if (authorizationHeader == null
+                || !authorizationHeader.startsWith("Bearer ")) {
+            return false;
+        }
+
+        try {
+            Claims claims = Jwts.parser()
+                    .verifyWith(Keys.hmacShaKeyFor(
+                            secret.getBytes(StandardCharsets.UTF_8)))
+                    .build()
+                    .parseSignedClaims(authorizationHeader.substring(7))
+                    .getPayload();
+
+            Object userIdClaim = claims.get("userId");
+            Integer tokenVersion = claims.get("tokenVersion", Integer.class);
+            if (!(userIdClaim instanceof Number userId)
+                    || tokenVersion == null) {
+                return false;
+            }
+
+            User user = repo.findById(userId.longValue()).orElse(null);
+            return user != null
+                    && user.isEnabled()
+                    && Objects.equals(tokenVersion, user.getTokenVersion());
+        } catch (JwtException | IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
     // GENERATE JWT (24 HOURS)
     String createToken(User user) {
 
@@ -289,6 +332,7 @@ public class UserService {
                 .subject(user.getEmail())
                 .claim("userId", user.getUserId())
                 .claim("role", user.getRole())
+                .claim("tokenVersion", user.getTokenVersion())
                 .issuedAt(new Date())
                 .expiration(new Date(
                         System.currentTimeMillis()

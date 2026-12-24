@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,18 @@ public class UserController {
     @PostMapping("/users/login")
     public Map<String, String> login(@RequestBody Map<String, String> body) {
         return Map.of("token", service.login(body));
+    }
+
+    // Internal endpoint called by the API Gateway to reject revoked tokens.
+    @PostMapping("/internal/auth/validate")
+    public ResponseEntity<Void> validateToken(
+            @RequestHeader(value = "Authorization", required = false)
+            String authorization) {
+        if (!service.isTokenCurrent(authorization)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        return ResponseEntity.noContent().build();
     }
 
     // Get logged-in user's profile

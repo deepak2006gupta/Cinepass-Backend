@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequest;
@@ -31,6 +32,13 @@ public class JwtFilter implements GlobalFilter, Ordered {
 
     @Value("${jwt.secret}")
     private String secret;
+
+    private final TokenStatusValidator tokenStatusValidator;
+
+    @Autowired
+    public JwtFilter(TokenStatusValidator tokenStatusValidator) {
+        this.tokenStatusValidator = tokenStatusValidator;
+    }
 
     @PostConstruct
     public void validateSecret() {
@@ -116,9 +124,28 @@ public class JwtFilter implements GlobalFilter, Ordered {
                     })
                     .build();
 
-            return chain.filter(
-                    exchange.mutate().request(newRequest).build()
-            );
+            return tokenStatusValidator.isCurrent(header)
+                    .map(isCurrent -> isCurrent
+                            ? TokenCheck.CURRENT : TokenCheck.REVOKED)
+                    .onErrorResume(error -> {
+                        logger.error(
+                                "Unable to verify account status for path {}",
+                                path);
+                        return Mono.just(TokenCheck.UNAVAILABLE);
+                    })
+                    .flatMap(tokenCheck -> {
+                        if (tokenCheck == TokenCheck.REVOKED) {
+                            return reject(exchange, HttpStatus.UNAUTHORIZED);
+                        }
+                        if (tokenCheck == TokenCheck.UNAVAILABLE) {
+                            return reject(exchange,
+                                    HttpStatus.SERVICE_UNAVAILABLE);
+                        }
+
+                        return chain.filter(exchange.mutate()
+                                .request(newRequest)
+                                .build());
+                    });
 
         } catch (Exception e) {
 
@@ -140,6 +167,12 @@ public class JwtFilter implements GlobalFilter, Ordered {
         exchange.getResponse().setStatusCode(status);
 
         return exchange.getResponse().setComplete();
+    }
+
+    private enum TokenCheck {
+        CURRENT,
+        REVOKED,
+        UNAVAILABLE
     }
 
     @Override

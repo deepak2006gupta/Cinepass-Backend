@@ -219,6 +219,8 @@ class UserServiceTest {
                 ((Number) claims.get("userId")).longValue());
         assertEquals("CUSTOMER",
                 claims.get("role", String.class));
+        assertEquals(0,
+                claims.get("tokenVersion", Integer.class));
     }
 
     @Test
@@ -391,6 +393,7 @@ class UserServiceTest {
 
         assertEquals("new@b.com", result.getEmail());
         assertEquals("Alice", result.getName());
+        assertEquals(1, result.getTokenVersion());
     }
 
     @Test
@@ -419,6 +422,7 @@ class UserServiceTest {
         service.updateProfile(3L, map("email", "a@b.com"));
 
         verify(repo, never()).findByEmail(any());
+        assertEquals(0, u.getTokenVersion());
     }
 
     @Test
@@ -483,5 +487,64 @@ class UserServiceTest {
                 () -> service.updateProfile(99L, map("name", "X")));
 
         assertEquals(404, ex.getStatusCode().value());
+    }
+
+    @Test
+    void isTokenCurrent_returnsTrueForEnabledAccountAtCurrentVersion() {
+        User u = user(7L, "Alice", "a@b.com");
+        when(repo.findByEmail("a@b.com")).thenReturn(u);
+        when(repo.findById(7L)).thenReturn(Optional.of(u));
+        String token = service.login(map(
+                "email", "a@b.com",
+                "password", "secret1"));
+
+        assertTrue(service.isTokenCurrent("Bearer " + token));
+    }
+
+    @Test
+    void changePassword_revokesPreviouslyIssuedToken() {
+        User u = user(7L, "Alice", "a@b.com");
+        when(repo.findByEmail("a@b.com")).thenReturn(u);
+        when(repo.findById(7L)).thenReturn(Optional.of(u));
+        String token = service.login(map(
+                "email", "a@b.com",
+                "password", "secret1"));
+
+        service.changePassword(7L, map(
+                "oldPassword", "secret1",
+                "newPassword", "new-secret2"));
+
+        assertFalse(service.isTokenCurrent("Bearer " + token));
+        assertEquals(1, u.getTokenVersion());
+    }
+
+    @Test
+    void deactivateAccount_revokesPreviouslyIssuedToken() {
+        User u = user(7L, "Alice", "a@b.com");
+        when(repo.findByEmail("a@b.com")).thenReturn(u);
+        when(repo.findById(7L)).thenReturn(Optional.of(u));
+        String token = service.login(map(
+                "email", "a@b.com",
+                "password", "secret1"));
+
+        service.deactivateAccount(7L);
+
+        assertFalse(service.isTokenCurrent("Bearer " + token));
+        assertFalse(u.isEnabled());
+    }
+
+    @Test
+    void adminDisablingUser_revokesPreviouslyIssuedToken() {
+        User u = user(7L, "Alice", "a@b.com");
+        when(repo.findByEmail("a@b.com")).thenReturn(u);
+        when(repo.findById(7L)).thenReturn(Optional.of(u));
+        String token = service.login(map(
+                "email", "a@b.com",
+                "password", "secret1"));
+
+        service.updateUserStatus(7L, false, "ADMIN");
+
+        assertFalse(service.isTokenCurrent("Bearer " + token));
+        assertFalse(u.isEnabled());
     }
 }
