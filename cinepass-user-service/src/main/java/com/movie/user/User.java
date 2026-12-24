@@ -30,6 +30,11 @@ public class User {
     private String passwordHash;
 
     private String role;
+
+    // Incremented when existing access tokens must be revoked.
+    @JsonIgnore
+    private Integer tokenVersion = 0;
+
     @Column(nullable = false, columnDefinition = "BOOLEAN DEFAULT TRUE")
     private boolean enabled = true;
 
@@ -86,6 +91,14 @@ public class User {
 
     public void setRole(String role) {
         this.role = role;
+    }
+
+    public Integer getTokenVersion() {
+        return tokenVersion == null ? 0 : tokenVersion;
+    }
+
+    public void setTokenVersion(Integer tokenVersion) {
+        this.tokenVersion = tokenVersion == null ? 0 : tokenVersion;
     }
 
     public boolean isEnabled() {

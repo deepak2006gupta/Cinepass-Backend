@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -25,6 +26,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ServerWebExchange;
 
 import com.movie.JwtFilter;
+import com.movie.TokenStatusValidator;
 
 import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
@@ -41,10 +43,14 @@ class JwtFilterTest {
 
     JwtFilter filter;
     GatewayFilterChain chain;
+    TokenStatusValidator tokenStatusValidator;
 
     @BeforeEach
     void setUp() {
-        filter = new JwtFilter();
+        tokenStatusValidator = mock(TokenStatusValidator.class);
+        when(tokenStatusValidator.isCurrent(anyString()))
+                .thenReturn(Mono.just(true));
+        filter = new JwtFilter(tokenStatusValidator);
 
         // Inject the test secret into the private field
         ReflectionTestUtils.setField(filter, "secret", SECRET);
@@ -334,6 +340,32 @@ class JwtFilterTest {
 
         assertEquals("CUSTOMER",
                 forwarded.getRequest().getHeaders().getFirst("X-User-Role"));
+    }
+
+    @Test
+    void revokedCustomerToken_returns401() {
+        String authorization = "Bearer " + customerToken();
+        when(tokenStatusValidator.isCurrent(authorization))
+                .thenReturn(Mono.just(false));
+        MockServerWebExchange ex = exchange(
+                HttpMethod.GET, "/users/profile", authorization);
+
+        run(ex);
+
+        assertRejected(ex, 401);
+    }
+
+    @Test
+    void userServiceUnavailable_returns503() {
+        when(tokenStatusValidator.isCurrent(anyString()))
+                .thenReturn(Mono.error(new IllegalStateException("offline")));
+        MockServerWebExchange ex = exchange(
+                HttpMethod.GET, "/users/profile",
+                "Bearer " + customerToken());
+
+        run(ex);
+
+        assertRejected(ex, 503);
     }
 
     @Test

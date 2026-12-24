@@ -120,6 +120,8 @@ Requests go through the API Gateway on port `8085`.
 
 Registration and login are public. Movie, show, and screen GET requests are public; other requests require `Authorization: Bearer <token>`. The Gateway restricts movie, show, and screen write operations to tokens with the `ADMIN` role. Booking and profile routes require authentication, with ownership checks for user data.
 
+For each protected request, the Gateway also asks User Service to confirm that the account is enabled and the token version is current. Changing a password or email, deactivating an account, or changing account status invalidates previously issued tokens; users must log in again. If User Service is unavailable, the Gateway rejects protected requests with `503 Service Unavailable` rather than accepting a token it cannot check. Tokens issued before this check is deployed must be replaced by logging in again.
+
 To register, send JSON to `POST /users/register`:
 
 ```json
