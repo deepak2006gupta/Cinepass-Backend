@@ -116,7 +116,7 @@ Requests go through the API Gateway on port `8085`.
 | Movies | `GET /movies`, `GET /movies/{id}`, `POST /movies`, `PUT /movies/{id}`, `DELETE /movies/{id}` |
 | Shows and seats | `GET /shows`, `GET /shows/{id}/seats`, plus show and seat management endpoints |
 | Screens | `GET /screens`, `POST /screens` |
-| Bookings | `POST /bookings`, `GET /bookings/{id}`, `GET /bookings/user/{userId}`, `DELETE /bookings/{id}` |
+| Bookings | `POST /bookings`, `GET /bookings/{id}`, `GET /bookings/{id}/ticket`, `GET /bookings/user/{userId}`, `DELETE /bookings/{id}` |
 
 Registration and login are public. Movie, show, and screen GET requests are public; other requests require `Authorization: Bearer <token>`. The Gateway restricts movie, show, and screen write operations to tokens with the `ADMIN` role. Booking and profile routes require authentication, with ownership checks for user data.
 
@@ -135,6 +135,8 @@ To register, send JSON to `POST /users/register`:
 Then send the same email and password to `POST /users/login`. Use the returned token as a bearer token on protected requests. Do not commit real passwords, JWT secrets, or a populated `.env` file.
 
 ## Booking behavior
+
+Request `GET /bookings/{id}/ticket` with a bearer token to retrieve an e-ticket for a confirmed booking. The response includes `ticketReference`, `bookingId`, `showId`, `seatNumber`, and `bookedAt`. Cancelled and other unconfirmed bookings return `409 Conflict`.
 
 The booking flow checks the show and seat, requests a time-limited seat lock from Show Service, and records the booking. It then runs the project's payment-processing step and attempts to confirm the seat. If a cross-service operation fails, the booking service attempts compensating actions; unresolved cases are marked `RECOVERY_REQUIRED`. This project does not integrate a real external payment provider.
 
