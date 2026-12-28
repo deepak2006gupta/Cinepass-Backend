@@ -56,6 +56,14 @@ public class BookingController {
         );
     }
 
+    @GetMapping("/bookings/{id}/ticket")
+    public BookingTicket getTicket(
+            @PathVariable Long id,
+            @RequestHeader("X-User-Id") Long userId,
+            @RequestHeader("X-User-Role") String role) {
+        return service.getTicket(id, userId, role);
+    }
+
     // ---------------- cancel booking ----------------
 
     @DeleteMapping("/bookings/{id}")

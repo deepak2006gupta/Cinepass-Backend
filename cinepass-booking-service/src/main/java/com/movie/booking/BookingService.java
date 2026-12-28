@@ -221,6 +221,21 @@ public class BookingService {
     }
 
     // ---------------------------------------------------------
+    // BOOKING TICKET
+    // ---------------------------------------------------------
+
+    public BookingTicket getTicket(Long id, Long userId, String role) {
+        Booking booking = getBooking(id, userId, role);
+        if (!"CONFIRMED".equals(booking.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ticket is available only for confirmed bookings");
+        }
+        return new BookingTicket("CP-" + booking.getBookingId(),
+                booking.getBookingId(), booking.getShowId(),
+                booking.getSeatNumber(), booking.getBookedAt());
+    }
+
+    // ---------------------------------------------------------
     // CANCEL BOOKING
     // ---------------------------------------------------------
 

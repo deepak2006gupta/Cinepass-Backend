@@ -26,6 +26,35 @@ import org.springframework.web.client.RestTemplate;
 @ExtendWith(MockitoExtension.class)
 class BookingServiceTest {
 
+    @Test
+    void returnsTicketForConfirmedBooking() {
+        Booking booking = new Booking();
+        booking.setBookingId(12L);
+        booking.setUserId(1L);
+        booking.setShowId(4L);
+        booking.setSeatNumber("A1");
+        booking.setStatus("CONFIRMED");
+        booking.setBookedAt(java.time.LocalDateTime.of(2026, 1, 1, 12, 0));
+        when(repo.findById(12L)).thenReturn(Optional.of(booking));
+
+        BookingTicket ticket = service.getTicket(12L, 1L, "USER");
+        assertEquals("CP-12", ticket.ticketReference());
+        assertEquals(4L, ticket.showId());
+        assertEquals("A1", ticket.seatNumber());
+        assertEquals(booking.getBookedAt(), ticket.bookedAt());
+    }
+
+    @Test
+    void rejectsTicketForCancelledBooking() {
+        Booking booking = new Booking();
+        booking.setUserId(1L);
+        booking.setStatus("CANCELLED");
+        when(repo.findById(12L)).thenReturn(Optional.of(booking));
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.getTicket(12L, 1L, "USER"));
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+    }
+
     @Mock
     private BookingRepository repo;
 
